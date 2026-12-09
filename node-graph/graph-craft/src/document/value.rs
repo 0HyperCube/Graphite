@@ -23,6 +23,7 @@ use std::hash::Hash;
 use std::str::FromStr;
 pub use std::sync::Arc;
 use text_nodes::Font;
+use variable_types::VariableId;
 use vector::VectorModification;
 
 pub struct TaggedValueTypeError;
@@ -515,6 +516,7 @@ tagged_value! {
 	VectorModification(Box<VectorModification>),
 	ImageData(Image<Color>),
 	Resource(ResourceId),
+	Variable(VariableId),
 	AnimationCurve(AnimationCurve),
 	// Legacy
 	#[serde(alias = "OptionalDAffine2")]

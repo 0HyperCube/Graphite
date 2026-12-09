@@ -15,6 +15,7 @@ use graphene_std::runtime::{AsyncRuntime, RuntimeHandle, Spawn, Task};
 use interpreted_executor::dynamic_executor::{DynamicExecutor, OutputHandle};
 use interpreted_executor::layer_paths::write_layer_paths;
 use interpreted_executor::util::wrap_network_with_render_node_in_scope;
+use preprocessor::PreprocessorEnvironment;
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::Path;
@@ -97,12 +98,17 @@ pub fn compile_graph(mut network: NodeNetwork, layers: &[Vec<NodeId>], editor_ap
 	write_layer_paths(&mut network, layers);
 	let mut network = wrap_network_with_render_node_in_scope(network, editor_api, runtime);
 
-	let preprocessor = preprocessor::Preprocessor::new();
-	let preprocessed = match gdd {
-		Some(gdd) => preprocessor.preprocess(&mut network, &|resource_id| gdd.registry().resources.get(&resource_id).and_then(|resource| resource.hash)),
-		None => preprocessor.preprocess(&mut network, &|_| None),
+	let proprocessor_enviornment = PreprocessorEnvironment {
+		resolve_resource: &|resource_id| gdd.and_then(|gdd| gdd.registry().resources.get(&resource_id)).and_then(|resource| resource.hash),
+		// ToDo: resolve properly from GDD
+		resolve_variable: &|_variable_id| None,
 	};
-	preprocessed.map_err(|error| format!("Failed to expand network: {error:?}"))?;
+
+	let preprocessor = preprocessor::Preprocessor::new();
+
+	preprocessor
+		.preprocess(&mut network, &proprocessor_enviornment)
+		.map_err(|error| format!("Failed to expand network: {error:?}"))?;
 
 	let compiled_network = Compiler {}.compile_single(network)?;
 	for warning in &compiled_network.warnings {

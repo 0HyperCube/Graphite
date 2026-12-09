@@ -1,12 +1,14 @@
 use document_graph_storage::blob::BlobBytes;
 use document_graph_storage::{Declarations, Implementation, Registry, ResourceId};
 use graph_craft::Type;
+use graph_craft::document::value::TaggedValue;
 use graph_craft::document::{NodeId as RuntimeNodeId, NodeNetwork};
 use graphene_std::platform_application_io::ResourceHash;
 use migration_core::{Compiler, DeclarationResolver, MigrationHost, Node, ValueType};
-use preprocessor::Preprocessor;
-use std::collections::HashMap;
+use preprocessor::{Preprocessor, PreprocessorEnvironment};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
+use variable_types::VariableId;
 
 /// A value type from the live node registry.
 struct LiveType(Type);
@@ -28,15 +30,19 @@ impl ValueType for LiveType {
 struct StateCompiler<'a> {
 	inlined: NodeNetwork,
 	resource_hashes: HashMap<ResourceId, ResourceHash>,
+	variables: BTreeMap<VariableId, TaggedValue>,
 	preprocessor: &'a Preprocessor,
 }
 
 impl Compiler for StateCompiler<'_> {
 	fn input_type(&self, node: &Node, slot: usize) -> Option<Box<dyn ValueType>> {
 		let local_id = RuntimeNodeId(node.id().0);
-		let resource_hash = |resource| self.resource_hashes.get(&resource).copied();
+		let environment = PreprocessorEnvironment {
+			resolve_resource: &|resource_id| self.resource_hashes.get(&resource_id).copied(),
+			resolve_variable: &|variable_id| self.variables.get(&variable_id).cloned(),
+		};
 
-		let value_type = self.preprocessor.input_type(&self.inlined, local_id, slot, &resource_hash)?;
+		let value_type = self.preprocessor.input_type(&self.inlined, local_id, slot, &environment)?;
 		Some(Box::new(LiveType(value_type)))
 	}
 }
@@ -65,6 +71,8 @@ impl MigrationHost for CompilerHost {
 
 		Some(Box::new(StateCompiler {
 			inlined,
+			// ToDo: resolve properly from GDD
+			variables: BTreeMap::new(),
 			resource_hashes: state.resources.iter().filter_map(|(id, entry)| Some((*id, entry.hash?))).collect(),
 			preprocessor: self.preprocessor.get_or_init(Preprocessor::new),
 		}))

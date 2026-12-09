@@ -22,6 +22,7 @@ use interpreted_executor::dynamic_executor::{DynamicExecutor, OutputHandle};
 use interpreted_executor::util::{wrap_network_in_scope, wrap_network_with_render_node_in_scope};
 use observer::Observer;
 pub use observer::{InspectResult, InspectedContext, Observation, ObservedConnector, ObservedValue};
+use preprocessor::PreprocessorEnvironment;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -66,6 +67,7 @@ pub struct NodeRuntime {
 	async_runtime: Option<AsyncRuntime>,
 	editor_api: Arc<PlatformEditorApi>,
 	resources: ResourceRegistry,
+	variables: VariableValues,
 
 	node_graph_errors: GraphErrors,
 	node_graph_warnings: GraphErrors,
@@ -117,6 +119,7 @@ pub enum GraphRuntimeRequest {
 		render_config: RenderConfig,
 		network: NodeNetwork,
 		resources: ResourceRegistry,
+		variables: VariableValues,
 	},
 	ThumbnailsInView {
 		layers: HashSet<NodeId>,
@@ -135,6 +138,7 @@ pub enum GraphRuntimeRequest {
 pub struct GraphUpdate {
 	pub(super) network: NodeNetwork,
 	pub(super) resources: ResourceRegistry,
+	pub(super) variables: VariableValues,
 	pub(super) thumbnails: Vec<(NodeId, Vec<NodeId>)>,
 	/// The connectors whose values are sent back after each evaluation, replacing those observed before.
 	pub(super) observations: HashMap<ObservationKey, Observation>,
@@ -184,6 +188,7 @@ impl NodeRuntime {
 			}
 			.into(),
 			resources: ResourceRegistry::default(),
+			variables: VariableValues::default(),
 
 			node_graph_errors: Vec::new(),
 			node_graph_warnings: Vec::new(),
@@ -236,9 +241,14 @@ impl NodeRuntime {
 					render_config,
 					network,
 					resources,
+					variables,
 				} => {
 					let mut scoped_network = wrap_network_with_render_node_in_scope(network, self.editor_api.clone(), self.async_runtime().handle());
-					let preprocessed = self.preprocessor.preprocess(&mut scoped_network, &|resource_id| resources.hash(&resource_id)).ok();
+					let environment = PreprocessorEnvironment {
+						resolve_resource: &|resource_id| resources.hash(&resource_id),
+						resolve_variable: &|variable_id| variables.get(variable_id),
+					};
+					let preprocessed = self.preprocessor.preprocess(&mut scoped_network, &environment).ok();
 					let compiled = preprocessed.and_then(|_| Compiler {}.compile_single(scoped_network).ok());
 					let inserted = compiled.and_then(|compiled| self.executor.insert(compiled.network).ok());
 					self.async_runtime().update_sources(self.executor.sources());
@@ -266,11 +276,19 @@ impl NodeRuntime {
 			}
 		}
 
-		let Some(GraphUpdate { network, resources, thumbnails, .. }) = graph_update else {
+		let Some(GraphUpdate {
+			network,
+			resources,
+			variables,
+			thumbnails,
+			..
+		}) = graph_update
+		else {
 			return;
 		};
 
 		self.resources = resources;
+		self.variables = variables;
 
 		self.node_graph_errors.clear();
 		self.node_graph_warnings.clear();
@@ -409,7 +427,9 @@ impl NodeRuntime {
 		let hash = graph_ui_network.current_hash();
 		if self.graph_ui_network_hash != Some(hash) {
 			let mut graph_ui_network = wrap_network_in_scope(graph_ui_network, self.editor_api.clone(), self.async_runtime().handle());
-			self.preprocessor.preprocess(&mut graph_ui_network, &|_| None).expect("The network of the node graph preprocesses");
+			self.preprocessor
+				.preprocess(&mut graph_ui_network, &PreprocessorEnvironment::default())
+				.expect("The network of the node graph preprocesses");
 			let graph_ui_network = Compiler {}.compile_single(graph_ui_network).expect("The network of the node graph compiles").network;
 			let replaced = std::mem::take(&mut self.graph_ui_output);
 			self.graph_ui_output = self.executor.replace(replaced, graph_ui_network).expect("The network of the node graph is typed");
@@ -620,7 +640,11 @@ impl NodeRuntime {
 
 		let mut scoped_network = wrap_network_with_render_node_in_scope(graph, self.editor_api.clone(), self.async_runtime().handle());
 
-		if let Err(e) = self.preprocessor.preprocess(&mut scoped_network, &|resource_id| self.resources.hash(&resource_id)) {
+		let environment = PreprocessorEnvironment {
+			resolve_resource: &|resource_id| self.resources.hash(&resource_id),
+			resolve_variable: &|variable_id| self.variables.get(variable_id),
+		};
+		if let Err(e) = self.preprocessor.preprocess(&mut scoped_network, &environment) {
 			return Err(e.to_string());
 		}
 

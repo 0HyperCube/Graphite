@@ -95,6 +95,7 @@ preprocessor = { path = "node-graph/preprocessor" }
 math-parser = { path = "libraries/math-parser" }
 graphene-application-io = { path = "node-graph/libraries/application-io" }
 graphene-resource = { path = "node-graph/libraries/resources" }
+variable-types = { path = "node-graph/libraries/variable-types" }
 graphene-animation = { path = "node-graph/libraries/animation" }
 core-types = { path = "node-graph/libraries/core-types" }
 raster-types = { path = "node-graph/libraries/raster-types" }

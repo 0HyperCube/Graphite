@@ -16,6 +16,7 @@ use graphene_std::registry::*;
 use graphene_std::*;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use variable_types::VariableId;
 
 // Derives the ids for generated nodes from their contents / context to be deterministic arcoss graph compilations.
 // The identifier is needed such that different nodes with the same hash bytes get different node ids.
@@ -48,14 +49,31 @@ pub struct Preprocessor {
 	compile_metadata: HashMap<ProtoNodeIdentifier, NodeCompileMetadata>,
 }
 
+#[derive(Clone, Copy)]
+pub struct PreprocessorEnvironment<'a> {
+	pub resolve_resource: &'a dyn Fn(ResourceId) -> Option<ResourceHash>,
+	pub resolve_variable: &'a dyn Fn(VariableId) -> Option<TaggedValue>,
+}
+
+impl Default for PreprocessorEnvironment<'_> {
+	fn default() -> Self {
+		Self {
+			resolve_resource: &|_| None,
+			resolve_variable: &|_| None,
+		}
+	}
+}
+
 impl Preprocessor {
-	pub fn preprocess(&self, network: &mut NodeNetwork, resolve_resource: &dyn Fn(ResourceId) -> Option<ResourceHash>) -> Result<(), PreprocessorError> {
+	pub fn preprocess(&self, network: &mut NodeNetwork, environment: &PreprocessorEnvironment<'_>) -> Result<(), PreprocessorError> {
 		network.validate_definitions().map_err(PreprocessorError::Definition)?;
 		self.insert_inject_scopes(network);
 
-		self.replace_inputs_with_producer_nodes(network, resolve_resource);
+		self.replace_inputs_with_producer_nodes(network, environment);
+		self.resolve_variables(network, environment);
 		for definition in network.definitions.values_mut() {
-			self.replace_inputs_with_producer_nodes(definition, resolve_resource);
+			self.replace_inputs_with_producer_nodes(definition, environment);
+			self.resolve_variables(definition, environment);
 		}
 
 		let mut substitutes = HashMap::new();
@@ -83,13 +101,13 @@ impl Preprocessor {
 	}
 
 	/// Replace every `TaggedValue::Resource(hash)` and `TaggedValue::AnimationCurve(curve)` input with a reference to a freshly inserted `resource` / `evaluate_curve` proto node.
-	fn replace_inputs_with_producer_nodes(&self, network: &mut NodeNetwork, resolve_resource: &dyn Fn(ResourceId) -> Option<ResourceHash>) {
+	fn replace_inputs_with_producer_nodes(&self, network: &mut NodeNetwork, environment: &PreprocessorEnvironment<'_>) {
 		let mut hash_to_node_id: HashMap<ResourceHash, NodeId> = HashMap::new();
 		let mut new_nodes: Vec<(NodeId, DocumentNode)> = Vec::new();
 
 		for (&consumer_id, node) in &mut network.nodes {
 			if let DocumentNodeImplementation::Network(nested) = &mut node.implementation {
-				self.replace_inputs_with_producer_nodes(nested, resolve_resource);
+				self.replace_inputs_with_producer_nodes(nested, environment);
 				continue;
 			}
 
@@ -99,7 +117,7 @@ impl Preprocessor {
 				let node_id = match &**tagged_value {
 					TaggedValue::Resource(resource_id) => {
 						let resource_id = *resource_id;
-						let Some(hash) = resolve_resource(resource_id) else {
+						let Some(hash) = (environment.resolve_resource)(resource_id) else {
 							let id = producer_node_id(&platform_application_io::missing_resource::IDENTIFIER, resource_id);
 							let missing_resource_node = DocumentNode {
 								inputs: vec![NodeInput::value(TaggedValue::Resource(resource_id), false)],
@@ -144,6 +162,27 @@ impl Preprocessor {
 
 		for (id, node) in new_nodes {
 			network.nodes.insert(id, node);
+		}
+	}
+
+	fn resolve_variables(&self, network: &mut NodeNetwork, environment: &PreprocessorEnvironment<'_>) {
+		for node in network.nodes.values_mut() {
+			if let DocumentNodeImplementation::Network(nested) = &mut node.implementation {
+				self.resolve_variables(nested, environment);
+				continue;
+			}
+
+			for input in node.inputs.iter_mut() {
+				let NodeInput::Value { tagged_value, exposed } = input else { continue };
+				let &TaggedValue::Variable(variable_id) = &**tagged_value else { continue };
+				let Some(resolved) = (environment.resolve_variable)(variable_id) else {
+					debug_assert!(false, "graph shouldn't compile with missing variable id");
+					error!("Invalid variable id, likely will cause type error (it would be difficult to choose a value that compiles)");
+					continue;
+				};
+				assert!(!matches!(resolved, TaggedValue::Variable(_)), "a variable should not resolve to another variable");
+				*input = NodeInput::value(resolved, *exposed);
+			}
 		}
 	}
 
@@ -594,7 +633,7 @@ mod destructure_tests {
 		assert!(destructure.hidden_primary_output());
 
 		let mut network = vec2_to_numbers_network();
-		Preprocessor::new().preprocess(&mut network, &|_| None).expect("Preprocessing should succeed");
+		Preprocessor::new().preprocess(&mut network, &PreprocessorEnvironment::default()).expect("Preprocessing should succeed");
 
 		// The multi-output node is substituted with a transient generated network: the struct as the hidden primary export,
 		// followed by one export per field, each pulled out of the struct by that field's extractor node
@@ -632,7 +671,7 @@ mod destructure_tests {
 	#[test]
 	fn multi_output_node_compiles_and_executes() {
 		let mut network = vec2_to_numbers_network();
-		Preprocessor::new().preprocess(&mut network, &|_| None).expect("Preprocessing should succeed");
+		Preprocessor::new().preprocess(&mut network, &PreprocessorEnvironment::default()).expect("Preprocessing should succeed");
 
 		// X + Y of (3, 5) should be 8
 		assert_execution_result(network, TaggedValue::Number(8.));
@@ -651,7 +690,7 @@ mod destructure_tests {
 			..Default::default()
 		};
 		let mut network = multi_output_into_add_network(node, [0, 1]);
-		Preprocessor::new().preprocess(&mut network, &|_| None).expect("Preprocessing should succeed");
+		Preprocessor::new().preprocess(&mut network, &PreprocessorEnvironment::default()).expect("Preprocessing should succeed");
 
 		// With a `#[primary]` field there is no hidden primary output, so there's one export per field
 		let node = network.nodes.get(&NodeId(0)).unwrap();
@@ -694,7 +733,7 @@ mod destructure_tests {
 			..Default::default()
 		};
 		let mut network = multi_output_into_add_network(node, [0, 1]);
-		Preprocessor::new().preprocess(&mut network, &|_| None).expect("Preprocessing should succeed");
+		Preprocessor::new().preprocess(&mut network, &PreprocessorEnvironment::default()).expect("Preprocessing should succeed");
 		assert_execution_result(network, TaggedValue::Numbers(vec![21., 32., 43.]));
 	}
 
@@ -715,7 +754,7 @@ mod destructure_tests {
 			..Default::default()
 		};
 		let mut network = multi_output_into_add_network(node, [1, 2]);
-		Preprocessor::new().preprocess(&mut network, &|_| None).expect("Preprocessing should succeed");
+		Preprocessor::new().preprocess(&mut network, &PreprocessorEnvironment::default()).expect("Preprocessing should succeed");
 		assert_execution_result(network, TaggedValue::Numbers(vec![5., 7., 9.]));
 	}
 
@@ -953,7 +992,7 @@ mod tests {
 				.collect(),
 			..Default::default()
 		};
-		Preprocessor::new().preprocess(&mut network, &|_| None).unwrap();
+		Preprocessor::new().preprocess(&mut network, &PreprocessorEnvironment::default()).unwrap();
 
 		let proto_network = Compiler {}.compile_single(network).unwrap().network;
 		let mut executor = DynamicExecutor::default();

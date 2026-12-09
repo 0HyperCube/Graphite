@@ -234,7 +234,7 @@ impl NodeGraphExecutor {
 		execution_id
 	}
 
-	fn queue_export(&mut self, network: NodeNetwork, resources: ResourceRegistry, render_config: RenderConfig, target: ExportTarget) -> Result<(), String> {
+	fn queue_export(&mut self, network: NodeNetwork, resources: ResourceRegistry, variables: VariableValues, render_config: RenderConfig, target: ExportTarget) -> Result<(), String> {
 		let id = self.current_export_id;
 		self.current_export_id += 1;
 		let request = GraphRuntimeRequest::Export {
@@ -242,6 +242,7 @@ impl NodeGraphExecutor {
 			render_config,
 			network,
 			resources,
+			variables,
 		};
 		self.sender.send(request).map_err(|e| e.to_string())?;
 		self.exports.insert(id, target);
@@ -286,7 +287,13 @@ impl NodeGraphExecutor {
 			..Default::default()
 		};
 
-		match self.queue_export(network, document.resources.registry.clone(), render_config, ExportTarget::Clipboard(id)) {
+		match self.queue_export(
+			network,
+			document.resources.registry.clone(),
+			document.variables.values.clone(),
+			render_config,
+			ExportTarget::Clipboard(id),
+		) {
 			Ok(()) => Message::NoOp,
 			Err(_) => no_svg,
 		}
@@ -324,11 +331,13 @@ impl NodeGraphExecutor {
 			self.node_graph_document = Some(document_id);
 
 			let resources = document.resources.registry.clone();
+			let variables = document.variables.values.clone();
 
 			self.sender
 				.send(GraphRuntimeRequest::GraphUpdate(GraphUpdate {
 					network,
 					resources,
+					variables,
 					thumbnails,
 					observations: self.observations(&document.network_interface),
 				}))
@@ -513,7 +522,13 @@ impl NodeGraphExecutor {
 			for_eyedropper: false,
 		};
 
-		self.queue_export(network, document.resources.registry.clone(), render_config, ExportTarget::File(export_config))
+		self.queue_export(
+			network,
+			document.resources.registry.clone(),
+			document.variables.values.clone(),
+			render_config,
+			ExportTarget::File(export_config),
+		)
 	}
 
 	/// Applies the graph runtime's responses to the active document, giving back the layers whose thumbnails the runtime dropped meanwhile.
@@ -740,9 +755,15 @@ impl NodeGraphExecutor {
 						document.network_interface.update_click_targets(HashMap::new(), HashSet::new());
 						document.network_interface.update_outlines(HashMap::new());
 						document.network_interface.update_vector_modify(HashMap::new());
+						log::error!("The node graph failed to compile:\n{e}");
 
 						// The graph only shows errors tied to nodes, so the console gets the others
-						if node_graph_errors.is_empty() {
+						#[cfg(not(test))]
+						let error_to_console = node_graph_errors.is_empty();
+						// For tests it is useful to put all errors in the stderr stream
+						#[cfg(test)]
+						let error_to_console = true;
+						if error_to_console {
 							log::error!("The node graph failed to compile:\n{e}");
 						} else {
 							log::trace!("{e}");
@@ -892,12 +913,14 @@ impl NodeGraphExecutor {
 			connector: ObservedConnector::Output,
 			overrides: ContextOverrides::default(),
 		};
+		let variables = document.variables.values.clone();
 		if self
 			.sender
 			.send(GraphRuntimeRequest::GraphUpdate(GraphUpdate {
 				network,
 				resources,
 				thumbnails,
+				variables,
 				observations: HashMap::from([(ObservationKey::FillMeasurement, fill_measurement)]),
 			}))
 			.is_err()
@@ -1382,11 +1405,13 @@ mod test {
 			let thumbnails = thumbnail_sources(&network, &layers);
 
 			let resources = document.resources.registry.clone();
+			let variables = document.variables.values.clone();
 
 			self.sender
 				.send(GraphRuntimeRequest::GraphUpdate(GraphUpdate {
 					network,
 					resources,
+					variables,
 					thumbnails,
 					observations: self.observations(&document.network_interface),
 				}))
