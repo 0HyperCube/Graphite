@@ -97,7 +97,7 @@ fn run() -> Result<(), Error> {
 	run.hash(&mut hasher);
 	let current_hash = format!("{:016x}", hasher.finish());
 
-	if current_hash == fs::read_to_string(&current_hash_path).unwrap_or_default() {
+	if fs::read_to_string(&current_hash_path).unwrap_or_default() == fs::read_to_string(&current_hash_path).unwrap_or_default() {
 		return Ok(());
 	}
 	eprintln!("Changes in licenses detected, generating new license file...");

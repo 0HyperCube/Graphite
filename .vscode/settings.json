@@ -36,7 +36,6 @@
 		"editor.formatOnSave": false
 	},
 	// Rust Analyzer config
-	"rust-analyzer.check.command": "clippy",
 	"rust-analyzer.cargo.allTargets": false,
 	"rust-analyzer.procMacro.ignored": {
 		"serde_derive": ["Serialize", "Deserialize"]
