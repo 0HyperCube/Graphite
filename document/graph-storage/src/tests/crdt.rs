@@ -4,6 +4,10 @@ use graph_craft::concrete;
 use graph_craft::document::{DocumentNode, DocumentNodeImplementation, NodeInput, NodeNetwork};
 
 use crate::InputSlot;
+use crate::PaletteId;
+use crate::VariableEntry;
+use crate::VariableId;
+use crate::VariablePaletteEntry;
 use crate::{Delta, Document, HotOp, Network, NetworkId, NoMetadata, Node, NodeId, PeerId, ROOT_NETWORK, RegistryDelta, Session, TimeStamp, Value};
 
 fn fresh_document(peer: PeerId) -> Document {
@@ -1081,6 +1085,8 @@ fn a_set_of_ops_folds_to_one_registry_in_any_order() {
 		let node_id = NodeId(1 + rng.below(4));
 		let network_id = NetworkId(1 + rng.below(3));
 		let resource_id = ResourceId::from(1 + rng.below(2));
+		let variable_id = VariableId(1 + rng.below(2));
+		let palette_id = PaletteId(1 + rng.below(2));
 		let input = |rng: &mut Lcg| match rng.below(3) {
 			0 => crate::NodeInput::Node {
 				id: NodeId(1 + rng.below(4)),
@@ -1103,7 +1109,7 @@ fn a_set_of_ops_folds_to_one_registry_in_any_order() {
 		// What a remover saw: some of the ops before it. Two snapshots agreeing on a stamp then agree on the value,
 		// which a fabricated snapshot only does by being constant.
 		let saw = |rng: &mut Lcg| fold(&seen.iter().filter(|_| rng.below(2) == 0).cloned().collect::<Vec<_>>(), false);
-		match rng.below(22) {
+		match rng.below(27) {
 			0 => {
 				// An export list of its own, so additions of different lengths meet.
 				let exports = (0..rng.below(3))
@@ -1220,7 +1226,7 @@ fn a_set_of_ops_folds_to_one_registry_in_any_order() {
 				user: UserId(rng.below(3)),
 			},
 			19 => RegistryDelta::ChangeDocumentAttribute { delta: attribute(rng, "doc") },
-			_ => {
+			20 => {
 				// A resource added whole, with content.
 				let mut entry = ResourceEntry {
 					hash: Some(ResourceHash::from([rng.below(2) as u8; 32])),
@@ -1233,6 +1239,38 @@ fn a_set_of_ops_folds_to_one_registry_in_any_order() {
 				};
 				entry.set_source(key(rng), source);
 				RegistryDelta::AddResource { id: resource_id, entry }
+			}
+			21 => RegistryDelta::AddVariable {
+				id: variable_id,
+				entry: VariableEntry::new(&TaggedValue::Integer(rng.below(3) as _), TimeStamp::ORIGIN),
+			},
+			22 => RegistryDelta::ChangeVariableAttribute {
+				id: VariableId::new(pick(rng, live_variables)?),
+				delta: attribute(rng, "ui::variable_name"),
+			},
+			23 => {
+				let snapshot = if real_snapshots {
+					saw(rng).variables.get(&variable_id).cloned()
+				} else {
+					Some(VariableEntry::default())
+				};
+				snapshot.map_or(RegistryDelta::Other(Value::None), |snapshot| RegistryDelta::RemoveVariable { id: variable_id, snapshot })
+			}
+			24 => RegistryDelta::AddVariablePalette {
+				id: palette_id,
+				entry: VariablePaletteEntry::default(),
+			},
+			25 => RegistryDelta::ChangeVariablePaletteAttribute {
+				id: palette_id,
+				delta: attribute(rng, "ui::variable_name"),
+			},
+			_ => {
+				let snapshot = if real_snapshots {
+					saw(rng).variable_palettes.get(&palette_id).cloned()
+				} else {
+					Some(VariablePaletteEntry::default())
+				};
+				snapshot.map_or(RegistryDelta::Other(Value::None), |snapshot| RegistryDelta::RemoveVariablePalette { id: palette_id, snapshot })
 			}
 		}
 	}

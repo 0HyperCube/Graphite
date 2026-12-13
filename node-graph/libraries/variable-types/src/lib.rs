@@ -34,6 +34,25 @@ impl From<VariableId> for u64 {
 	}
 }
 
+impl From<PaletteId> for u64 {
+	fn from(value: PaletteId) -> Self {
+		(value.0 as u64) << 32
+	}
+}
+
+impl std::fmt::Display for VariableId {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let numeric: u64 = (*self).into();
+		write!(f, "{}", numeric)
+	}
+}
+
+impl std::fmt::Display for PaletteId {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{}", self.0)
+	}
+}
+
 #[cfg(test)]
 mod test {
 	use super::*;

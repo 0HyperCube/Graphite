@@ -3,8 +3,8 @@ use crate::NodeMetadataSource;
 #[cfg(any(feature = "conversion", test))]
 use crate::from_runtime;
 use crate::{
-	ApplyMode, Attributes, BlobHash, Delta, Document, History, HotOp, HotOpId, HotSequence, Implementation, LamportClock, NetworkId, NodeId, PeerId, Registry, RegistryDelta, RegistryTarget,
-	ResourceEntry, RetiredMarks, Rev, TimeStamp, Touched, UserId, Value, to_value,
+	ApplyMode, Attributes, BlobHash, Delta, Document, History, HotOp, HotOpId, HotSequence, Implementation, LamportClock, NetworkId, NodeId, PaletteId, PeerId, Registry, RegistryDelta,
+	RegistryTarget, ResourceEntry, RetiredMarks, Rev, TimeStamp, Touched, UserId, Value, VariableId, to_value,
 };
 use graphene_resource::{ResourceHash, ResourceId};
 use serde::{Deserialize, Serialize};
@@ -1557,6 +1557,10 @@ pub enum CrdtError {
 	TargetNodeDoesNotExist(NodeId),
 	#[error("Network {0} does not exist")]
 	NetworkDoesNotExist(NetworkId),
+	#[error("Variable {0} does not exist")]
+	VariableDoesNotExist(VariableId),
+	#[error("Variable palette {0} does not exist")]
+	VariablePaletteDoesNotExist(PaletteId),
 	#[error("Input index {0} out of bounds")]
 	InputIndexOutOfBounds(usize),
 	#[error("Export slot index {0} out of bounds")]

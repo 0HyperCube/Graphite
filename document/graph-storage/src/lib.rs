@@ -19,6 +19,7 @@ pub mod session;
 mod sorted;
 mod touched;
 pub mod value;
+pub mod variables;
 
 #[cfg(any(feature = "conversion", test))]
 pub mod from_runtime;

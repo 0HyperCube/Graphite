@@ -7,7 +7,7 @@ use graph_craft::document::{DocumentNode, DocumentNodeImplementation, NodeInput 
 
 use crate::{
 	AttributeDelta, CrdtError, Delta, History, HotOp, HotOpId, Implementation, InputSlot, MergeOutcome, Network, NetworkId, NoMetadata, Node, NodeId, NodeInput, PeerId, Registry, RegistryDelta,
-	ResourceEntry, ResourceHash, ResourceId, Rev, Session, TimeStamp, UserId, Value,
+	ResourceEntry, ResourceHash, ResourceId, Rev, Session, TimeStamp, UserId, Value, VariableEntry, VariablePaletteEntry,
 };
 use std::collections::HashSet;
 
@@ -488,7 +488,9 @@ fn local_op(rng: &mut Lcg, registry: &Registry) -> Option<RegistryDelta> {
 		priority: crate::Priority::new(rng.below(2) as f64).expect("finite"),
 		peer: PeerId(1 + rng.below(2)),
 	};
-	Some(match rng.below(17) {
+	let mut live_variables: Vec<u64> = registry.variables.keys().map(|id| id.into()).collect();
+	let mut live_variable_palettes: Vec<u64> = registry.variable_palettes.keys().map(|id| id.into()).collect();
+	Some(match rng.below(23) {
 		0 | 1 => RegistryDelta::ChangeDocumentAttribute {
 			delta: {
 				let key = ["x", "y"][rng.below(2) as usize];
@@ -605,9 +607,39 @@ fn local_op(rng: &mut Lcg, registry: &Registry) -> Option<RegistryDelta> {
 			key: source_key(rng),
 			source: Value::from(serde_json::json!(rng.below(9))),
 		},
-		_ => RegistryDelta::RemoveSource {
+		16 => RegistryDelta::RemoveSource {
 			id: ResourceId::from(1 + rng.below(2)),
 			key: source_key(rng),
+		},
+		17 => RegistryDelta::AddVariable {
+			id: VariableId::new(rng.below(2)),
+			entry: VariableEntry::new(&TaggedValue::Integer(rng.below(3) as _), TimeStamp::ORIGIN),
+		},
+		18 => RegistryDelta::ChangeVariableAttribute {
+			id: VariableId::new(pick(rng, live_variables)?),
+			delta: {
+				let key = ["ui::variable_name", "ui::variable_position"][rng.below(2) as usize];
+				attribute(rng, key)
+			},
+		},
+		19 => RegistryDelta::RemoveVariable {
+			id: VariableId::new(pick(rng, live_variables)?),
+			snapshot: VariableEntry::new(&TaggedValue::Integer(rng.below(3) as _), TimeStamp::ORIGIN),
+		},
+		20 => RegistryDelta::AddVariablePalette {
+			id: PaletteId(rng.below(2)),
+			entry: VariablePaletteEntry::default(),
+		},
+		21 => RegistryDelta::ChangeVariablePaletteAttribute {
+			id: PaletteId(pick(rng, live_variable_palettes)?),
+			delta: {
+				let key = ["ui::variable_name", "ui::variable_position"][rng.below(2) as usize];
+				attribute(rng, key)
+			},
+		},
+		_ => RegistryDelta::RemoveVariablePalette {
+			id: PaletteId(pick(rng, live_variable_palettes)?),
+			snapshot: VariablePaletteEntry::default(),
 		},
 	})
 }

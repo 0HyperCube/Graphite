@@ -38,15 +38,25 @@ fn network_referencing_resource(id: graphene_resource::ResourceId) -> NodeNetwor
 /// input, so all listed resources are network-referenced and survive conversion.
 fn network_referencing_resources(ids: &[graphene_resource::ResourceId]) -> NodeNetwork {
 	use graph_craft::document::value::TaggedValue;
+	network_identity_nodes_with_inputs(ids.iter().map(|&id| NodeInput::value(TaggedValue::Resource(id), false)))
+}
 
-	let nodes = ids
-		.iter()
+/// A network with one node per variable, each referencing its variable via a `TaggedValue::Resource`
+/// input, so all listed variables are network-referenced and survive conversion.
+fn network_referencing_variables(ids: &[variable_types::VariableId]) -> NodeNetwork {
+	use graph_craft::document::value::TaggedValue;
+	network_identity_nodes_with_inputs(ids.iter().map(|&id| NodeInput::value(TaggedValue::Variable(id), false)))
+}
+
+/// Construct a new network where for each input passed in, there is an identity node that uses that input.
+fn network_identity_nodes_with_inputs(inputs: impl Iterator<Item = NodeInput>) -> NodeNetwork {
+	let nodes = inputs
 		.enumerate()
-		.map(|(i, id)| {
+		.map(|(i, input)| {
 			(
 				NodeId(i as u64),
 				DocumentNode {
-					inputs: vec![NodeInput::value(TaggedValue::Resource(*id), false)],
+					inputs: vec![input],
 					implementation: DocumentNodeImplementation::ProtoNode(ProtoNodeIdentifier::new("graphene_core::ops::identity::IdentityNode")),
 					..Default::default()
 				},
@@ -597,6 +607,84 @@ fn unreferenced_runtime_resource_is_not_snapshotted() {
 
 	assert!(registry.resources.contains_key(&referenced), "the network-referenced resource must be snapshotted");
 	assert!(!registry.resources.contains_key(&orphan), "the unreferenced (orphan) resource must not be snapshotted");
+}
+
+/// A runtime `ResourceRegistry` (source chain + resolved hash) survives conversion into the storage
+/// `Registry`: source bodies are preserved in priority order and the hash carries through.
+#[test]
+fn variables_round_trip_through_from_runtime() {
+	use graphene_resource::{DataSource, ResourceHash, ResourceId, ResourceRegistry};
+
+	let mut resources = ResourceRegistry::new();
+	let id = ResourceId::new();
+	// Two sources in chain order: an embedded fallback then a URL.
+	resources.push_source_back(&id, DataSource::Embedded);
+	resources.push_source_back(&id, DataSource::Url("https://example.com/img.png".parse().unwrap()));
+	let hash = ResourceHash::from(&b"image bytes"[..]);
+	resources.resolve(&id, hash);
+
+	// The resource must be referenced by a node to be snapshotted: `convert_resources` only carries
+	// resources the network uses (orphans in the runtime cache, e.g. retained across undo, are dropped).
+	let network = network_referencing_resource(id);
+
+	let registry = Registry::from_runtime_with_metadata(&network, &crate::NoMetadata, &ResourceRegistry::new(), PeerId(7)).expect("from_runtime failed");
+
+	let entry = registry.resources.get(&id).expect("resource entry present in storage registry");
+	assert_eq!(entry.hash, Some(hash), "resolved hash carried through");
+	assert_eq!(entry.sources.len(), 2, "both sources carried through");
+
+	// The chain iterates in priority order; decode bodies back to DataSource to compare.
+	let decoded: Vec<DataSource> = entry.sources.iter().map(|(_, v)| from_value(&v.source).expect("source body decodes")).collect();
+	assert_eq!(decoded, vec![DataSource::Embedded, DataSource::Url("https://example.com/img.png".parse().unwrap())]);
+
+	// All source keys carry the document peer.
+	assert!(entry.sources.iter().all(|(key, _)| key.peer == PeerId(7)), "source keys scoped to the document peer");
+}
+
+/// Full resource round-trip: a runtime `ResourceRegistry` converted into storage and back is equal
+/// to the original (source chains in order, resolved hashes preserved).
+#[test]
+fn variable_registry_round_trips_runtime_to_storage_to_runtime() {
+	use graphene_resource::{DataSource, ResourceHash, ResourceId, ResourceRegistry};
+
+	let mut original = ResourceRegistry::new();
+
+	// A resolved resource with a two-entry fallback chain.
+	let image = ResourceId::new();
+	original.push_source_back(&image, DataSource::Embedded);
+	original.push_source_back(&image, DataSource::Url("https://example.com/img.png".parse().unwrap()));
+	original.resolve(&image, ResourceHash::from(&b"image bytes"[..]));
+
+	// An unresolved resource (sources but no hash yet).
+	let font = ResourceId::new();
+	original.push_source_back(
+		&font,
+		DataSource::Font {
+			family: "Inter".into(),
+			style: Some("Bold".into()),
+		},
+	);
+
+	// Both resources must be referenced by a node to be snapshotted (see `convert_resources`).
+	let network = network_referencing_resources(&[image, font]);
+
+	let registry = Registry::from_runtime_with_metadata(&network, &crate::NoMetadata, &original, PeerId(3)).expect("from_runtime failed");
+	let restored = registry.to_resource_registry().expect("to_resource_registry failed");
+
+	// Compare the two document resources specifically; the referencing nodes' proto-node declarations
+	// also become resources in the registry, so the restored set is a superset of `original`.
+	for id in [image, font] {
+		assert_eq!(
+			restored.info(&id).map(|info| info.sources),
+			original.info(&id).map(|info| info.sources),
+			"sources for {id:?} did not survive the round-trip"
+		);
+		assert_eq!(
+			restored.info(&id).and_then(|info| info.hash.copied()),
+			original.info(&id).and_then(|info| info.hash.copied()),
+			"resolved hash for {id:?} did not survive the round-trip"
+		);
+	}
 }
 
 /// A node-input `TaggedValue::Number` must survive the storage round-trip bit-exact. Inputs are stored

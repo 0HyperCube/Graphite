@@ -137,6 +137,7 @@ impl Registry {
 		conversion.registry.move_values_into_blobs(&mut conversion.blob_bytes);
 		Ok(conversion)
 	}
+	// ToDo: convert variables
 
 	/// [`convert_from_runtime`](Self::convert_from_runtime) without moving large values into blobs.
 	pub(crate) fn convert_from_runtime_inline<M: NodeMetadataSource>(

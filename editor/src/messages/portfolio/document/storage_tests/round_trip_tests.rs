@@ -1135,3 +1135,5 @@ async fn redone_steps_undo_one_at_a_time() {
 	assert_eq!(layer_count(&editor), 2, "undo takes back only the last redone ellipse");
 	assert_cursor_matches_runtime(editor.active_document(), "after undoing a redone step");
 }
+
+// ToDo: test variables

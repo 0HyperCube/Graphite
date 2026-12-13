@@ -18,6 +18,12 @@ pub mod node {
 	}
 }
 
+pub mod variable {
+	pub const NAME: &str = "ui::variable_name";
+	pub const DESCRIPTION: &str = "ui::variable_description";
+	pub const POSITION: &str = "ui::variable_position";
+}
+
 pub mod session {
 	pub mod network {
 		pub const PREVIEWING: &str = "ui::previewing";
