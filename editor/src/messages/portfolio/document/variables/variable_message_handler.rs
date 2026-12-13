@@ -22,12 +22,15 @@ impl VariableValues {
 
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize, ExtractField)]
 pub struct VariableMessageHandler {
+	#[serde(skip)]
+	pub palette_message_handler: PaletteMessageHandler,
 	pub values: VariableValues,
 }
 
 #[derive(ExtractField)]
 pub struct VariableMessageContext<'a> {
 	pub network_interface: &'a mut NodeNetworkInterface,
+	pub palette_open: bool,
 }
 
 /// Iterate through all inputs in the graph and all nested definitions including inputs form nodes and direct exports from nodes
@@ -57,10 +60,13 @@ fn inputs_referencing_variable(network_interface: &NodeNetworkInterface, variabl
 #[message_handler_data]
 impl MessageHandler<VariableMessage, VariableMessageContext<'_>> for VariableMessageHandler {
 	fn process_message(&mut self, message: VariableMessage, responses: &mut VecDeque<Message>, context: VariableMessageContext) {
-		let VariableMessageContext { network_interface } = context;
+		let VariableMessageContext { network_interface, palette_open } = context;
 		match message {
+			VariableMessage::Palette(message) => self.palette_message_handler.process_message(message, responses, PaletteMessageContext { palette_open }),
 			VariableMessage::Set { id, value } => {
 				self.values.contents.insert(id, value);
+				responses.add(InspectorMessage::Refresh);
+				responses.add(NodeGraphMessage::RunDocumentGraph);
 			}
 			VariableMessage::Clear { id } => {
 				if let Some(value) = self.values.contents.remove(&id) {
@@ -69,12 +75,11 @@ impl MessageHandler<VariableMessage, VariableMessageContext<'_>> for VariableMes
 					for (location, input_connector) in inputs {
 						network_interface.set_input_slot_at(&input_connector, location, NodeInput::value(value.clone(), false));
 					}
+					responses.add(InspectorMessage::Refresh);
+					responses.add(NodeGraphMessage::RunDocumentGraph);
 				}
 			}
 		}
-
-		responses.add(InspectorMessage::Refresh);
-		responses.add(NodeGraphMessage::RunDocumentGraph);
 		debug_assert!(!self.invalid_references(network_interface));
 	}
 

@@ -73,6 +73,7 @@ pub struct DocumentMessageContext<'a> {
 	pub data_panel_open: bool,
 	pub layers_panel_open: bool,
 	pub inspector_open: bool,
+	pub palette_open: bool,
 	pub viewport: &'a ViewportMessageHandler,
 	pub resource_storage: &'a ResourceStorageMessageHandler,
 	pub fonts: &'a FontsMessageHandler,
@@ -285,6 +286,7 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 			data_panel_open,
 			layers_panel_open,
 			inspector_open,
+			palette_open,
 			resource_storage,
 			fonts,
 		} = context;
@@ -385,6 +387,7 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 			DocumentMessage::Variable(message) => {
 				let context = VariableMessageContext {
 					network_interface: &mut self.network_interface,
+					palette_open,
 				};
 				self.variables.process_message(message, responses, context);
 			}
@@ -1564,6 +1567,7 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 					PanelType::Layers => self.selection_network_path = vec![],
 					_ => {}
 				}
+				responses.add(PaletteMessage::Refresh);
 				responses.add(InspectorMessage::Refresh);
 				responses.add(NodeGraphMessage::UpdateLayerPanel);
 				if self.graph_view_overlay_open && self.selection_network_path != selection_network_path {

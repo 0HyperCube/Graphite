@@ -5,6 +5,13 @@ use variable_types::VariableId;
 #[impl_message(Message, DocumentMessage, Variable)]
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum VariableMessage {
-	Set { id: VariableId, value: TaggedValue },
-	Clear { id: VariableId },
+	#[child]
+	Palette(PaletteMessage),
+	Set {
+		id: VariableId,
+		value: TaggedValue,
+	},
+	Clear {
+		id: VariableId,
+	},
 }
